@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { captureGps, gpsSummary, reversePlace, searchPlaces } from "../gps.js";
+import { gpsLabel } from "../labels.js";
 import GpsMap from "./GpsMap.jsx";
 
 export default function GpsField({ value, onChange, auto = true }) {
@@ -28,7 +29,7 @@ export default function GpsField({ value, onChange, auto = true }) {
     let cancelled = false;
     (async () => {
       setBusy(true);
-      setHint("Detecting location… allow it if the browser asks.");
+      setHint("Your browser may ask for permission.");
       const next = await captureGps();
       if (cancelled) return;
       onChange(next);
@@ -40,9 +41,9 @@ export default function GpsField({ value, onChange, auto = true }) {
           })
           .catch(() => {});
       } else if (next.gps_status === "DENIED") {
-        setHint("Location is blocked. Search a place instead.");
+        setHint("Your browser blocked the location. Search for a place instead.");
       } else {
-        setHint("GPS could not be detected. Search a place instead.");
+        setHint("Your location could not be found. Search for a place instead.");
       }
       setBusy(false);
     })();
@@ -87,46 +88,47 @@ export default function GpsField({ value, onChange, auto = true }) {
 
   async function retryGps() {
     setBusy(true);
-    setHint("Detecting location…");
+    setHint("");
     const next = await captureGps();
     onChange(next);
     if (next.gps_status === "CAPTURED") {
       setHint("");
       setPlaceLabel((await reversePlace(next.latitude, next.longitude).catch(() => "")) || "");
     } else if (next.gps_status === "DENIED") {
-      setHint("Location is blocked. Search a place instead.");
+      setHint("Your browser blocked the location. Search for a place instead.");
     } else {
-      setHint("GPS could not be detected. Search a place instead.");
+      setHint("Your location could not be found. Search for a place instead.");
     }
     setBusy(false);
   }
 
   return (
     <div className="gps-field">
-      <div className="row gap">
-        <span className={`gps-status status-${(value?.gps_status || "NOT_REQUESTED").toLowerCase()}`}>
-          {busy ? "Detecting location…" : placeLabel || gpsSummary(value)}
-        </span>
+      <div className="gps-line">
+        <p>
+          <strong>Your location</strong>
+          <span>{busy ? "Finding your location…" : placeLabel || (value?.gps_status === "CAPTURED" ? gpsSummary(value) : gpsLabel(value?.gps_status))}</span>
+        </p>
         {denied && !busy ? (
-          <button type="button" className="secondary-button" onClick={retryGps}>
+          <button type="button" className="btn small-btn" onClick={retryGps}>
             Use my location
           </button>
         ) : null}
       </div>
       {mapPoints.length ? <GpsMap points={mapPoints} showTable={false} /> : null}
-      {hint ? <p className="muted">{hint}</p> : null}
+      {hint ? <p className="small">{hint}</p> : null}
       {denied && !busy ? (
         <div className="place-search">
-          <label>
-            Search location
+          <label className="field">
+            Search for a place
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search like Google Maps — city, area, landmark"
+              placeholder="City, area or landmark"
               autoComplete="off"
             />
           </label>
-          {searching ? <p className="muted">Searching…</p> : null}
+          {searching ? <p className="small">Searching…</p> : null}
           {results.length ? (
             <ul className="place-suggest">
               {results.map((place) => (

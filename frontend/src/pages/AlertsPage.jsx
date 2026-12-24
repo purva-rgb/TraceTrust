@@ -1,22 +1,14 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
+import { Empty, ErrorNote, InfoNote, PageHeader, Status } from "../components/Ui.jsx";
+import { formatDate, openAlerts, ruleLabel } from "../labels.js";
 
-function statusLabel(status) {
-  if (status === "UNDER_REVIEW") return "Frozen";
-  if (status === "DISMISSED") return "Ignored";
-  return "Open";
-}
-
-export default function AlertsPage({ token }) {
-  const [rows, setRows] = useState([]);
+export default function AlertsPage({ token, onChange }) {
+  const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
-  const [selectedKey, setSelectedKey] = useState("");
+  const [selectedId, setSelectedId] = useState(null);
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
-
-  function load() {
-    return api("/incidents", { token }).then((data) => setRows(data || []));
-  }
 
   useEffect(() => {
     let cancelled = false;
@@ -32,26 +24,10 @@ export default function AlertsPage({ token }) {
     };
   }, [token]);
 
-  const seen = new Set();
-  const alerts = [];
-  for (const row of rows) {
-    if (row.status !== "OPEN" && row.status !== "UNDER_REVIEW") continue;
-    const boxKey = row.box_serial || row.product_uid;
-    if (seen.has(boxKey)) continue;
-    seen.add(boxKey);
-    const items = row.alerts?.length ? row.alerts : [{ id: row.id, rule_code: row.status, reason: "" }];
-    const latest = items[items.length - 1];
-    alerts.push({
-      key: boxKey,
-      id: row.id,
-      status: row.status,
-      box_serial: row.box_serial,
-      rule_code: latest.rule_code,
-      reason: latest.reason,
-      opened: row.created_at,
-    });
-  }
-  const selected = alerts.find((alert) => alert.key === selectedKey) || null;
+  const alerts = openAlerts(rows);
+  const selected = alerts.find((alert) => alert.id === selectedId) || alerts[0] || null;
+  const boxName = selected?.box_serial ? `Box ${selected.box_serial}` : "This laptop";
+  const frozen = selected?.status === "UNDER_REVIEW";
 
   async function decide(decision) {
     if (!selected) return;
@@ -60,13 +36,10 @@ export default function AlertsPage({ token }) {
     setNote("");
     try {
       await api(`/incidents/${selected.id}/decision`, { method: "POST", token, body: { decision } });
-      await load();
-      if (decision === "ignore") {
-        setSelectedKey("");
-        setNote(`Box ${selected.box_serial || "record"} was ignored. Upcoming steps can continue.`);
-      } else {
-        setNote(`Box ${selected.box_serial || "record"} is frozen. Upcoming steps cannot continue.`);
-      }
+      setRows((await api("/incidents", { token })) || []);
+      onChange?.();
+      setNote(decision === "ignore" ? `Alert dismissed. ${boxName} can move again.` : `${boxName} is frozen. It cannot be sent or accepted.`);
+      setSelectedId(decision === "ignore" ? null : selected.id);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -76,70 +49,73 @@ export default function AlertsPage({ token }) {
 
   return (
     <>
-      <div className="page-header">
-        <div>
-          <span className="eyebrow">INVESTIGATION QUEUE</span>
-          <h1>Alerts</h1>
-        </div>
-      </div>
-      {error ? <p className="form-error">{error}</p> : null}
-      {note ? <p className="notice">{note}</p> : null}
-      <section className="surface table-surface">
-        <div className="table-toolbar">
-          <h2 className="table-title">
-            Alerts <span>{alerts.length} total</span>
-          </h2>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Status</th>
-                <th>Box ID</th>
-                <th>Alert</th>
-                <th>Opened</th>
-              </tr>
-            </thead>
-            <tbody>
-              {alerts.map((alert) => (
-                <tr
-                  key={alert.key}
-                  className={`alert-row ${selectedKey === alert.key ? "selected" : ""}`}
-                  onClick={() => {
-                    setSelectedKey(alert.key);
-                    setNote("");
-                  }}
-                >
-                  <td>
-                    <span className={`severity ${alert.status === "OPEN" ? "high" : "medium"}`}>{statusLabel(alert.status)}</span>
-                  </td>
-                  <td>
-                    <strong className="mono">{alert.box_serial || "—"}</strong>
-                  </td>
-                  <td>
-                    <strong>{alert.rule_code}</strong>
-                  </td>
-                  <td>{alert.opened || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!alerts.length ? <p className="empty-inline">No alerts.</p> : null}
-        </div>
-      </section>
-      {selected ? (
-        <section className="surface decision-panel">
-          <h2>Box {selected.box_serial || "record"}</h2>
-          <p>{selected.reason || selected.rule_code}</p>
-          <div className="row gap">
-            <button className="secondary-button" type="button" onClick={() => decide("ignore")} disabled={Boolean(busy)}>
-              {busy === "ignore" ? "Ignoring…" : "Ignore"}
-            </button>
-            <button className="primary-button" type="button" onClick={() => decide("freeze")} disabled={Boolean(busy) || selected.status === "UNDER_REVIEW"}>
-              {selected.status === "UNDER_REVIEW" ? "Steps are frozen" : busy === "freeze" ? "Freezing…" : "Freeze upcoming steps"}
-            </button>
-          </div>
+      <PageHeader title="Alerts">An alert is a reason to look closer. It does not prove fraud.</PageHeader>
+      <ErrorNote>{error}</ErrorNote>
+      <InfoNote>{note}</InfoNote>
+      {!rows && !error ? <p className="muted">Loading alerts…</p> : null}
+      {rows && !alerts.length ? (
+        <section className="panel">
+          <Empty title="No open alerts">New ones appear here when a scan or handover conflicts with the record.</Empty>
         </section>
+      ) : null}
+      {selected ? (
+        <div className="split">
+          <section className="panel flush" aria-label="Open alerts">
+            <ul className="picker">
+              {alerts.map((alert) => {
+                const latest = alert.alerts?.[alert.alerts.length - 1];
+                return (
+                  <li key={alert.id}>
+                    <button
+                      type="button"
+                      aria-pressed={alert.id === selected.id}
+                      onClick={() => {
+                        setSelectedId(alert.id);
+                        setNote("");
+                      }}
+                    >
+                      <span>
+                        <strong className="mono">{alert.box_serial || "No box ID"}</strong>
+                        <span>{latest ? ruleLabel(latest.rule_code) : "No details"}</span>
+                      </span>
+                      <Status tone={alert.status === "OPEN" ? "bad" : "wait"}>{alert.status === "OPEN" ? "Open" : "Frozen"}</Status>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+          <section className="panel">
+            <h2>{boxName}</h2>
+            <p className="muted">Opened {formatDate(selected.created_at)}</p>
+            <h3>Evidence</h3>
+            <ul className="evidence">
+              {(selected.alerts || []).map((item) => (
+                <li key={item.id}>
+                  <strong>{ruleLabel(item.rule_code)}</strong>
+                  <span>{item.reason}</span>
+                </li>
+              ))}
+            </ul>
+            {!selected.alerts?.length ? <p className="muted">No evidence details were recorded.</p> : null}
+            <p>
+              <a href={`#/history/${selected.product_uid}`}>Open the full history</a>
+            </p>
+            <div className="decision">
+              <p>{frozen ? "This laptop is frozen. Dismiss the alert to let it move again." : "Freezing stops this laptop from being sent or accepted. Dismissing closes the alert."}</p>
+              <div className="actions">
+                {frozen ? null : (
+                  <button className="btn danger" type="button" onClick={() => decide("freeze")} disabled={Boolean(busy)}>
+                    {busy === "freeze" ? "Freezing…" : "Freeze this laptop"}
+                  </button>
+                )}
+                <button className="btn" type="button" onClick={() => decide("ignore")} disabled={Boolean(busy)}>
+                  {busy === "ignore" ? "Dismissing…" : "Dismiss alert"}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
       ) : null}
     </>
   );

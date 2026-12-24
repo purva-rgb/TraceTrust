@@ -6,6 +6,8 @@ A provenance prototype that links physical laptops, tamper-evident seals and box
 
 > **Scope note:** this is a hackathon prototype. It makes cloning, tampering and bad handovers visible and explainable. It does not prove that a physical laptop is genuine, and the UI never says "genuine".
 
+![TraceTrust home page with the form for checking a laptop's record](docs/screenshots/home.jpg)
+
 ## The problem
 
 A QR code alone proves nothing: a counterfeiter can copy the identifier of a real laptop. A genuine box can also be opened and its contents swapped. TraceTrust connects physical observations (scans, seal and box checks, location), ownership transfers and trusted records, and detects impossible histories: duplicate identities, impossible travel, mismatched boxes or seals, and suspicious handovers.
@@ -16,8 +18,8 @@ A QR code alone proves nothing: a counterfeiter can copy the identifier of a rea
 - **Signed event history:** every registration, transfer, receipt and sale is a canonical-JSON event, hashed with SHA-256, signed with the organization key and linked to the previous event of the same product.
 - **Blockchain anchoring:** a Solidity contract enforces roles, custody, legal transfer routes, single-use operation IDs and event heads. The database never becomes the only source of truth.
 - **Two-party transfers:** the sender initiates, the named recipient inspects (box ID, seal ID, condition) and accepts. A mismatch returns `422 HANDOVER_MISMATCH` and moves nothing.
-- **Sealed sale:** the retailer records a sale of the sealed, unopened product.
-- **Public verifier:** anyone can verify a record without signing in. Results are shown as three separate parts: record integrity, physical checks and restriction flags.
+- **Sealed sale (contract only):** `TraceTrust.sol` can record a retailer sale of the sealed product. The API and the web app do not offer it yet.
+- **Public verifier:** anyone can verify a record without signing in. The result opens with one plain verdict, then shows the box and seal to expect, record integrity, any restriction and the evidence score separately.
 - **Evidence-fusion anomaly scoring:** deterministic, explainable scores per suspected cause (see below). No machine-learning model is used.
 - **Tamper demo:** edit a copy of the database and watch the verifier detect it at the right layer.
 - **IoT simulator:** registered, signed devices at fixed locations produce normal traffic, clones and other scenarios.
@@ -26,8 +28,8 @@ A QR code alone proves nothing: a counterfeiter can copy the identifier of a rea
 
 ```
  React web app (Vite)  ──►  FastAPI backend  ──►  SQLite
- verifier, transfers,         auth, events,         records, operations,
- sale, provenance map         fusion engine         alerts, incidents
+ verifier, shipments,         auth, events,         records, operations,
+ alerts, history map          fusion engine         alerts, incidents
                                   │
                                   ▼
                         Web3 adapter ──► Solidity contract
@@ -36,6 +38,37 @@ A QR code alone proves nothing: a counterfeiter can copy the identifier of a rea
 ```
 
 Every blockchain write follows a crash-safe flow: save the signed event and a PENDING operation, submit the transaction and record its hash, wait for the receipt outside any DB transaction, then confirm and update projections. A timeout never marks an operation FAILED, only a definitive revert does. `reconcile_pending()` runs at API startup. If the chain is unreachable or reset, records show `UNVERIFIABLE`, not "tampered".
+
+## Web app
+
+| Page | Address | What it does |
+| --- | --- | --- |
+| Home | `#/` | Public. Check a product ID or QR text, and see worked examples of three problems |
+| Verify | `#/verify` | Public. Scan a QR code with the camera or type the code, then read the verdict |
+| Staff sign-in | `#/login` | Sign in, or register an organization as manufacturer, distributor or retailer |
+| Overview | `#/overview` | How many laptops you hold, what is waiting for you, and recent shipments. Manufacturers also see where every laptop they registered is now, one box per laptop |
+| Products | `#/products` | Search laptops, show and print QR labels. Manufacturers register laptops at `#/products/new` |
+| Shipments | `#/supply` | Send laptops at `#/supply/new`, inspect the box and seal on arrival, then accept or reject |
+| Alerts | `#/alerts` | Read the evidence behind each alert, then freeze the laptop or dismiss the alert |
+| History | `#/history` | Every signed event for one laptop, with its hashes and a map |
+| Account | `#/settings` | Organization details and sign-out |
+
+![Overview page showing seven laptops held, three with the distributor and one with the retailer](docs/screenshots/overview.jpg)
+
+![Alerts page with the evidence for one box and the freeze and dismiss buttons](docs/screenshots/alerts.jpg)
+
+The screenshots use demo data.
+
+### Design
+
+The look comes from the object being checked: a cardboard box, yellow seal tape and a white shipping label.
+
+- **Color:** black, white and tape yellow for the interface. Green, red and amber are kept for results and status.
+- **Type:** Public Sans, stored in `frontend/src/fonts` with its license, so no font is loaded from another site.
+- **Wording:** API codes such as `HANDOVER_MISMATCH` are turned into plain sentences in `frontend/src/labels.js`. Add new codes there.
+- **Phones:** tables become labelled records and the menu folds away, so pages do not scroll sideways.
+
+Styles are in one file, `frontend/src/styles.css`, with the colors defined at the top.
 
 ## Tech stack
 
@@ -84,6 +117,14 @@ Copy `.env.example` to `.env` and set:
 | Three demo account passwords | Passwords for the manufacturer, distributor and retailer demo users (names in `.env.example`) |
 | `SMTP_HOST` and related | Optional mail settings. If `SMTP_HOST` is empty, mail is written to `mail_outbox/`. Gmail needs a 16-letter app password in `SMTP_PASSWORD`, not a normal login password |
 
+To create `.env` with random passwords and switch on the three demo accounts, run this once from the project root:
+
+```bash
+python -m backend.scripts.bootstrap_local
+```
+
+It backs up `laptop_anti_counterfeit.db` into `backups/` and then changes the database. The passwords are in `.env`. If you wrote `.env` yourself, the script keeps it and uses your passwords, which must have at least 12 characters.
+
 Keep organization private keys out of the database. They come from the environment or a keystore file. Never commit `.env` or key files.
 
 ## Run
@@ -102,7 +143,9 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. The Vite dev server proxies API calls to port 8000. Restart the API after Python changes. Frontend changes reload on their own.
+Open http://localhost:5173. The Vite dev server proxies API calls to port 8000. Restart the API after Python changes. Frontend changes reload on their own. Reloading the page signs you out, because the session is kept in memory only.
+
+To make a production build in `frontend/dist`, run `npm run build` in `frontend/`.
 
 SQLite is stored in `laptop_anti_counterfeit.db`.
 
@@ -112,17 +155,27 @@ If nothing is listening on `http://127.0.0.1:8545`, the API keeps running with a
 
 ## Demo accounts and roles
 
-Only three accounts can sign in: `demo_manufacturer`, `demo_distributor` and `demo_retailer`. Other roles (admin, regulator, auditor, logistics) are disabled and can never log in through the API.
+Sign in with an email address and the matching password from `.env`:
+
+| Role | Email |
+| --- | --- |
+| Manufacturer | `manufacturer@tracetrust.demo` |
+| Distributor | `distributor@tracetrust.demo` |
+| Retailer | `retailer@tracetrust.demo` |
+
+You can also register a new organization from the sign-in page. Other roles (admin, regulator, auditor, logistics) are disabled and cannot log in through the API.
 
 Custody moves only **manufacturer → distributor → retailer**. A visitor can verify a record and does not sign in.
 
 ## Demo walkthrough
 
-1. **Register:** as the manufacturer, register a laptop with its box and seal. Wait for CONFIRMED, then save the QR label (the token cannot be shown again).
-2. **Transfer:** create a transfer to the distributor. The distributor performs the sealed receipt (box ID, seal ID, condition) and accepts.
-3. **Verify:** open the public verifier and check the product. Record integrity is separate from physical checks, and anything not checked stays grey `NOT_CHECKED`.
-4. **Attack scenarios:** run the simulator (below) to see a cloned QR, a wrong box and seal, a handover mismatch, and an interrupted dispatch, each with its own evidence card.
-5. **Tamper:** run the tamper demo on a copy of the database and verify that the failure is caught at the right layer.
+1. **Register:** sign in as the manufacturer and choose **Register a laptop**. Enter the laptop serial, box ID and seal ID. The QR label opens when the blockchain confirms the registration. You can open it again from **Products**.
+2. **Send:** choose **Send a shipment**, tick the laptop and pick the distributor. The laptop stays with the manufacturer until the distributor accepts.
+3. **Receive:** sign in as the distributor and open the shipment under **Waiting for you**. Change the seal ID to a wrong value and choose **Save inspection**: the handover is refused and nothing moves. Correct it, save again, then choose **Accept shipment**.
+4. **Review the alert:** the wrong seal opens an alert. Open **Alerts** to read the evidence, then freeze the laptop or dismiss the alert.
+5. **Verify:** open the home page without signing in and check the product ID. Sample IDs are in `DEMO_LABELS.md`. Anything that was not checked is shown as "Not checked".
+6. **Attack scenarios:** run the simulator (below) to print the scores for a cloned QR, a wrong box and seal, a handover mismatch, and an interrupted dispatch.
+7. **Tamper:** run the tamper demo on a copy of the database and verify that the failure is caught at the right layer.
 
 ```bash
 # Windows
@@ -176,7 +229,11 @@ Run the contract tests with Hardhat from the `contracts/` setup (for example `np
 | `backend/chain` | Deploy script and web3 adapter with reconcile |
 | `backend/fusion` | Rules, trust, scoring, incidents (`config.py`, `rules.py`, `score.py`, `engine.py`) |
 | `contracts/` | `TraceTrust.sol` and Hardhat tests |
-| `frontend/` | React app (verifier, transfers, sale, provenance map, assessment cards) |
+| `frontend/src/pages` | One file per page of the web app |
+| `frontend/src/components` | Shared parts: menu, QR scanner and label, verification result, map |
+| `frontend/src/labels.js` | Plain wording for API codes |
+| `frontend/src/styles.css` | All styles and colors |
+| `docs/screenshots` | Images used in this README |
 | `tools/simulator.py` | Signed device scenarios |
 | `tests/` | API, crypto, fusion and transfer tests |
 | `PLAN.md`, `ARCHITECTURE.md` | Design documents |
@@ -197,7 +254,7 @@ Run the contract tests with Hardhat from the `contracts/` setup (for example `np
 | --- | --- |
 | Frontend cannot reach the API | Confirm the API runs on port 8000 and restart it after Python changes |
 | Records show `UNVERIFIABLE` | The chain is unreachable or was reset. Start the node or redeploy, then restart the API |
-| Camera scanning does not work | Camera access needs HTTPS or `localhost`. Use the paste-token field as a fallback |
+| Camera scanning does not work | Camera access needs HTTPS or `localhost`. Type the product ID or QR text instead |
 | QR codes do not open on a phone | Set the public base URL to a tunnel or reachable address before registering products |
 | Emails do not appear | Check `mail_outbox/` when `SMTP_HOST` is empty |
 

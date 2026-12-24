@@ -2,126 +2,122 @@ import { useEffect, useMemo, useState } from "react";
 import { api, newIdempotencyKey, pollOperation } from "../api.js";
 import { GPS_NOT_REQUESTED } from "../gps.js";
 import GpsField from "../components/GpsField.jsx";
-import { ArrowRight, Truck } from "../components/Icons.jsx";
+import { Empty, ErrorNote, InfoNote, PageHeader, Status } from "../components/Ui.jsx";
+import { chainLabel, checkLabel, checkTone, cleanName, isExpired, operationLabel, plural, transferState } from "../labels.js";
+
+const LOCATION = {
+  UNAVAILABLE: "Inspection saved. The distance to the destination warehouse could not be checked.",
+  WITHIN_RADIUS: "Inspection saved within 50 km of the destination warehouse.",
+  OUTSIDE_RADIUS: "Inspection saved more than 50 km from the destination warehouse. This does not block the handover.",
+};
 
 function locationCheckMessage(value) {
-  if (value === "UNAVAILABLE") return "GPS was recorded, but the destination warehouse has no coordinates to compare.";
-  if (value === "WITHIN_RADIUS") return "GPS is within 50 km of the destination warehouse. This is informational.";
-  if (value === "OUTSIDE_RADIUS") return "GPS is more than 50 km from the destination warehouse. This does not block the handoff.";
-  return value ? `Location check: ${value}` : "";
+  return LOCATION[value] || (value ? `Location check: ${value}` : "");
 }
 
+const TERMINAL = { accept: "Acceptance", reject: "Rejection", cancel: "Cancellation" };
+
 export default function SupplyPage({ token, me, transferUid, go }) {
+  if (transferUid === "new") {
+    if (me?.organization_type === "RETAILER") return <ErrorNote>Retailers receive shipments and cannot send them.</ErrorNote>;
+    return <SendForm token={token} me={me} go={go} />;
+  }
   if (transferUid) {
     return <TransferDetail token={token} me={me} transferUid={transferUid} go={go} />;
   }
-  return <TransferHome token={token} me={me} go={go} />;
+  return <TransferHome token={token} me={me} />;
 }
 
-function TransferHome({ token, me, go }) {
-  const [rows, setRows] = useState([]);
+function TransferHome({ token, me }) {
+  const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
-  const [showSend, setShowSend] = useState(false);
   const canSend = me?.organization_type === "MANUFACTURER" || me?.organization_type === "DISTRIBUTOR";
-
-  function reload() {
-    return api("/transfers", { token }).then(setRows);
-  }
 
   useEffect(() => {
     let cancelled = false;
-    reload()
+    api("/transfers", { token })
+      .then((data) => {
+        if (!cancelled) setRows(data || []);
+      })
       .catch((err) => {
         if (!cancelled) setError(err.message);
       });
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
-
-  const active = rows.find((row) => row.transfer_status === "INITIATED" && !row.expired);
 
   return (
     <>
-      <div className="page-header">
-        <div>
-          <span className="eyebrow">MOVEMENT TRACKING</span>
-          <h1>Supply Chain</h1>
-        </div>
-        {canSend ? (
-          <button className="primary-button" type="button" onClick={() => setShowSend((open) => !open)}>
-            <Truck />
-            New shipment
-          </button>
-        ) : null}
-      </div>
-      {error ? <p className="form-error">{error}</p> : null}
-      {showSend ? <SendForm token={token} me={me} go={go} /> : null}
-      {active ? (
-        <section className="surface shipment-summary">
-          <div>
-            <span className="eyebrow">ACTIVE SHIPMENT</span>
-            <h2>{active.transfer_status}</h2>
-            <p>
-              {active.item_count} unit{active.item_count === 1 ? "" : "s"} · {active.transfer_status} · chain {active.chain_status}
-            </p>
-          </div>
-          <button className="secondary-button" type="button" onClick={() => go(`/supply/${active.transfer_uid}`)}>
-            Open
-            <ArrowRight />
-          </button>
+      <PageHeader
+        title="Shipments"
+        actions={
+          canSend ? (
+            <a className="btn primary" href="#/supply/new">
+              Send a shipment
+            </a>
+          ) : null
+        }
+      >
+        A laptop changes hands only after the receiver has checked its box and seal.
+      </PageHeader>
+      <ErrorNote>{error}</ErrorNote>
+      {!rows && !error ? <p className="muted">Loading shipments…</p> : null}
+      {rows && !rows.length ? (
+        <section className="panel">
+          <Empty title="No shipments yet">{canSend ? "Send your first one to start a handover." : "Shipments sent to you appear here."}</Empty>
         </section>
       ) : null}
-      <section className="surface table-surface">
-        <div className="table-toolbar">
-          <h2 className="table-title">
-            Shipments <span>{rows.length} total</span>
-          </h2>
-        </div>
-        <div className="table-wrap">
-          <table>
+      {rows?.length ? (
+        <section className="panel flush">
+          <table className="list">
             <thead>
               <tr>
-                <th>Transfer</th>
-                <th>Direction</th>
+                <th>Shipment</th>
+                <th>Laptops</th>
                 <th>Status</th>
-                <th>Chain</th>
-                <th>Units</th>
-                <th></th>
+                <th>Blockchain</th>
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => {
                 const incoming = row.recipient_organization_id === me?.organization_id;
+                const state = transferState(row);
+                const receive = incoming && row.transfer_status === "INITIATED" && !isExpired(row);
                 return (
                   <tr key={row.transfer_uid}>
-                    <td>
-                      <strong className="mono">{row.transfer_uid}</strong>
-                    </td>
-                    <td>{incoming ? "Incoming" : "Outgoing"}</td>
-                    <td>
-                      <span className={`status-badge ${row.transfer_status === "INITIATED" ? "in-transit" : row.expired ? "review" : ""}`}>
-                        <span className="status-dot" />
-                        {row.transfer_status}
-                        {row.expired ? " · expired" : ""}
+                    <td data-label="Shipment">
+                      <strong>{incoming ? "To you" : "From you"}</strong>
+                      <span className="small mono" title={row.transfer_uid}>
+                        {row.transfer_uid.slice(0, 8)}
                       </span>
                     </td>
-                    <td>{row.chain_status}</td>
-                    <td>{row.item_count}</td>
+                    <td data-label="Laptops">{row.item_count}</td>
+                    <td data-label="Status">
+                      <Status tone={state.tone}>{state.label}</Status>
+                    </td>
+                    <td data-label="Blockchain">{chainLabel(row.chain_status)}</td>
                     <td>
-                      <button className="secondary-button" type="button" onClick={() => go(`/supply/${row.transfer_uid}`)}>
-                        Open
-                      </button>
+                      <div className="actions">
+                        <a
+                          className={`btn small-btn ${receive ? "primary" : ""}`}
+                          href={`#/supply/${row.transfer_uid}`}
+                          aria-label={`${receive ? "Receive" : "View"} shipment ${row.transfer_uid.slice(0, 8)}`}
+                        >
+                          {receive ? "Receive" : "View"}
+                        </a>
+                      </div>
                     </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
-          {!rows.length ? <p className="empty-inline">No transfers yet.</p> : null}
-        </div>
-      </section>
+        </section>
+      ) : null}
     </>
   );
 }
@@ -139,6 +135,7 @@ function SendForm({ token, me, go }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [frozenUids, setFrozenUids] = useState([]);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -147,6 +144,7 @@ function SendForm({ token, me, go }) {
         if (cancelled) return;
         const recipients = (parties || []).filter((org) => org.organization_type === recipientType);
         setInventory(inv || []);
+        setLoaded(true);
         setOrgs(recipients);
         setWarehouses(ownWarehouses || []);
         if (recipients[0]) setRecipientId(String(recipients[0].organization_id));
@@ -218,7 +216,7 @@ function SendForm({ token, me, go }) {
       });
       const polled = await pollOperation(token, created.operation_uid);
       if (polled.status === "CONFIRMED") go(`/supply/${created.transfer_uid}`);
-      else setError(polled.error_detail || polled.error_code || polled.status);
+      else setError(polled.error_detail || polled.error_code || `The shipment is ${operationLabel(polled.status)}.`);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -227,69 +225,91 @@ function SendForm({ token, me, go }) {
   }
 
   return (
-    <form className="surface" style={{ marginBottom: 14 }} onSubmit={submit}>
-      <h2>Send units</h2>
-      {error ? <p className="form-error">{error}</p> : null}
-      <div className="grid-2">
-        <label className="field">
-          Send to
-          <select value={recipientId} onChange={(event) => setRecipientId(event.target.value)} required>
-            {!orgs.length ? <option value="">No recipient</option> : null}
-            {orgs.map((org) => (
-              <option key={org.organization_id} value={org.organization_id}>
-                {org.organization_name} — {org.organization_type}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          Destination warehouse
-          <select value={destinationId} onChange={(event) => setDestinationId(event.target.value)} required>
-            {destWarehouses.map((warehouse) => (
-              <option key={warehouse.warehouse_id} value={warehouse.warehouse_id}>
-                {warehouse.warehouse_code} · {warehouse.warehouse_name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          Source warehouse
-          <select value={sourceId} onChange={(event) => setSourceId(event.target.value)}>
-            {warehouses.map((warehouse) => (
-              <option key={warehouse.warehouse_id} value={warehouse.warehouse_id}>
-                {warehouse.warehouse_code} · {warehouse.warehouse_name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <fieldset style={{ border: "1px solid var(--line)", borderRadius: 6, marginBottom: 12 }}>
-        <legend>
-          Units ({selected.length}/{maxSelectable || 0})
-        </legend>
-        {inventory.map((row) => (
-          <label key={row.product_uid} className="field check">
-            <input
-              type="checkbox"
-              checked={selected.includes(row.product_uid)}
-              disabled={frozenUids.includes(row.product_uid)}
-              onChange={() => toggle(row.product_uid)}
-            />
-            <span>
-              {row.serial_number}
-              {frozenUids.includes(row.product_uid) ? " · Frozen" : ""}
+    <>
+      <PageHeader
+        title="Send a shipment"
+        actions={
+          <a className="btn" href="#/supply">
+            Back to shipments
+          </a>
+        }
+      >
+        The laptops stay in your custody until the receiver accepts them.
+      </PageHeader>
+      <form className="panel form" onSubmit={submit}>
+        <fieldset>
+          <legend>
+            Laptops to send
+            <span className="small">
+              {selected.length} of {Math.max(0, maxSelectable)} selected
             </span>
+          </legend>
+          <div className="ticks">
+            {inventory.map((row) => {
+              const isFrozen = frozenUids.includes(row.product_uid);
+              const checked = selected.includes(row.product_uid);
+              return (
+                <label key={row.product_uid} className="tick">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={isFrozen || (!checked && selected.length >= maxSelectable)}
+                    onChange={() => toggle(row.product_uid)}
+                  />
+                  <span className="mono">{row.serial_number}</span>
+                  {isFrozen ? <Status tone="wait">Frozen</Status> : null}
+                </label>
+              );
+            })}
+          </div>
+          {loaded && !inventory.length ? <p className="muted">You have no laptops to send.</p> : null}
+          {keepAtManufacturer ? <p className="small">At least one laptop must stay with you.</p> : null}
+          {inventory.some((row) => frozenUids.includes(row.product_uid)) ? (
+            <p className="small">
+              Frozen laptops cannot be sent. <a href="#/alerts">Review their alerts</a>
+            </p>
+          ) : null}
+        </fieldset>
+        <div className="form-grid">
+          <label className="field">
+            Send to
+            <select value={recipientId} onChange={(event) => setRecipientId(event.target.value)} required>
+              {!orgs.length ? <option value="">No receiver available</option> : null}
+              {orgs.map((org) => (
+                <option key={org.organization_id} value={org.organization_id}>
+                  {cleanName(org.organization_name)}
+                </option>
+              ))}
+            </select>
           </label>
-        ))}
-        {!inventory.length ? <p className="muted">No units in custody.</p> : null}
-        {keepAtManufacturer ? <p className="muted">Leave at least one unit with the manufacturer.</p> : null}
-      </fieldset>
-      <GpsField value={gps} onChange={setGps} />
-      {frozenUids.length ? <p className="form-error">Upcoming steps for a selected box are frozen.</p> : null}
-      <button className="primary-button" type="submit" disabled={busy || !selected.length}>
-        {busy ? "Submitting…" : "Send"}
-      </button>
-    </form>
+          <label className="field">
+            Their warehouse
+            <select value={destinationId} onChange={(event) => setDestinationId(event.target.value)} required>
+              {destWarehouses.map((warehouse) => (
+                <option key={warehouse.warehouse_id} value={warehouse.warehouse_id}>
+                  {warehouse.warehouse_name} ({warehouse.warehouse_code})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Your warehouse
+            <select value={sourceId} onChange={(event) => setSourceId(event.target.value)}>
+              {warehouses.map((warehouse) => (
+                <option key={warehouse.warehouse_id} value={warehouse.warehouse_id}>
+                  {warehouse.warehouse_name} ({warehouse.warehouse_code})
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <GpsField value={gps} onChange={setGps} />
+        <ErrorNote>{error}</ErrorNote>
+        <button className="btn primary" type="submit" disabled={busy || !selected.length}>
+          {busy ? "Sending…" : "Send shipment"}
+        </button>
+      </form>
+    </>
   );
 }
 
@@ -302,15 +322,17 @@ function TransferDetail({ token, me, transferUid, go }) {
   const [busy, setBusy] = useState("");
   const [frozen, setFrozen] = useState(false);
 
-  async function reload() {
+  // After a refused inspection the typed values stay, so the inspector can see what did not match.
+  async function reload({ keepTyped = false } = {}) {
     const data = await api(`/transfers/${transferUid}`, { token });
     setTransfer(data);
+    const typed = new Map(keepTyped ? items.map((item) => [item.product_uid, item]) : []);
     setItems(
       (data.items || []).map((item) => ({
         product_uid: item.product_uid,
-        box_serial: item.expected_box_serial || "",
-        seal_id: item.expected_seal_id || "",
-        condition: "INTACT",
+        box_serial: typed.get(item.product_uid)?.box_serial ?? item.expected_box_serial ?? "",
+        seal_id: typed.get(item.product_uid)?.seal_id ?? item.expected_seal_id ?? "",
+        condition: typed.get(item.product_uid)?.condition ?? "INTACT",
         outcome: item.item_outcome,
         laptop_internal_serial_check: item.laptop_internal_serial_check,
         expected_box_serial: item.expected_box_serial,
@@ -355,6 +377,7 @@ function TransferDetail({ token, me, transferUid, go }) {
 
   const incoming = transfer && transfer.recipient_organization_id === me.organization_id;
   const outgoing = transfer && transfer.sender_organization_id === me.organization_id;
+  const waiting = transfer?.transfer_status === "INITIATED";
   const canInspect = incoming && transfer.transfer_status === "INITIATED" && transfer.chain_status === "CONFIRMED" && !transfer.expired;
   const allMatched = items.length && items.every((item) => item.outcome === "MATCHED");
 
@@ -380,10 +403,13 @@ function TransferDetail({ token, me, transferUid, go }) {
       setInfo(locationCheckMessage(result.location_check));
       await reload();
     } catch (err) {
-      if (err.data?.detail?.location_check) setInfo(locationCheckMessage(err.data.detail.location_check));
-      setError(err.message);
+      setError(
+        err.data?.detail?.code === "HANDOVER_MISMATCH"
+          ? "The inspection does not match the record, so nothing has moved. Check the numbers again. If they are right, reject the shipment."
+          : err.message,
+      );
       try {
-        await reload();
+        await reload({ keepTyped: true });
       } catch {
         /* keep the receipt error */
       }
@@ -402,7 +428,7 @@ function TransferDetail({ token, me, transferUid, go }) {
         body: kind === "accept" ? { gps } : undefined,
       });
       const polled = await pollOperation(token, created.operation_uid);
-      setInfo(`${kind} ${polled.status}`);
+      setInfo(`${TERMINAL[kind]} ${operationLabel(polled.status)}.`);
       if (kind === "accept" && polled.status === "CONFIRMED") go("/products");
       else await reload();
     } catch (err) {
@@ -413,95 +439,108 @@ function TransferDetail({ token, me, transferUid, go }) {
   }
 
   if (!transfer) {
-    return error ? <p className="form-error">{error}</p> : <p className="muted">Loading transfer…</p>;
+    return error ? <ErrorNote>{error}</ErrorNote> : <p className="muted">Loading shipment…</p>;
   }
+
+  const state = transferState(transfer);
 
   return (
     <>
-      <div className="page-header">
-        <div>
-          <span className="eyebrow">SHIPMENT</span>
-          <h1>{transfer.transfer_status}</h1>
-          <p>
-            {transfer.transfer_status} · chain {transfer.chain_status}
-            {transfer.expired ? " · expired" : ""}
-          </p>
-        </div>
-        <button className="secondary-button" type="button" onClick={() => go("/supply")}>
-          All shipments
-        </button>
-      </div>
-      {error ? <p className="form-error">{error}</p> : null}
-      {info ? <p className="notice">{info}</p> : null}
-      <section className="surface table-surface">
-        <div className="table-wrap">
-          <table>
+      <PageHeader
+        title={`${plural(items.length, "laptop")} ${incoming ? "to you" : "from you"}`}
+        actions={
+          <a className="btn" href="#/supply">
+            Back to shipments
+          </a>
+        }
+      >
+        <Status tone={state.tone}>{state.label}</Status> {chainLabel(transfer.chain_status)}
+      </PageHeader>
+      <ErrorNote>{error}</ErrorNote>
+      <InfoNote>{info}</InfoNote>
+      {canInspect ? (
+        <section className="panel form">
+          <h2>Inspect the sealed box</h2>
+          <p>Read each number from the box and the seal. Correct the field if it differs from the record. Do not open the box.</p>
+          {frozen ? <ErrorNote>A laptop in this shipment is frozen. Resolve its alert first.</ErrorNote> : null}
+          {items.map((item, index) => (
+            <fieldset key={item.product_uid}>
+              <legend>
+                Box {item.expected_box_serial || item.box_serial}
+                <Status tone={checkTone(item.outcome)}>{checkLabel(item.outcome)}</Status>
+              </legend>
+              <div className="form-grid">
+                <label className="field">
+                  Box ID on the box
+                  <input value={item.box_serial} onChange={(event) => patchItem(index, "box_serial", event.target.value)} />
+                </label>
+                <label className="field">
+                  Seal ID on the seal
+                  <input value={item.seal_id} onChange={(event) => patchItem(index, "seal_id", event.target.value)} />
+                </label>
+                <label className="field">
+                  Seal condition
+                  <select value={item.condition} onChange={(event) => patchItem(index, "condition", event.target.value)}>
+                    {["INTACT", "BROKEN", "MISSING", "UNKNOWN"].map((value) => (
+                      <option key={value} value={value}>
+                        {checkLabel(value)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+          ))}
+          <GpsField value={gps} onChange={setGps} />
+          <p className="small">{allMatched ? "Everything matches. You can accept the shipment." : "You can accept once the inspection is saved and everything matches."}</p>
+          <div className="actions">
+            <button className={`btn ${allMatched ? "" : "primary"}`} type="button" onClick={submitReceipts} disabled={Boolean(busy) || frozen}>
+              {busy === "receipts" ? "Saving…" : "Save inspection"}
+            </button>
+            <button className={`btn ${allMatched ? "primary" : ""}`} type="button" onClick={() => runTerminal("accept")} disabled={Boolean(busy) || !allMatched || frozen}>
+              {busy === "accept" ? "Accepting…" : "Accept shipment"}
+            </button>
+            <button className="btn danger" type="button" onClick={() => runTerminal("reject")} disabled={Boolean(busy)}>
+              {busy === "reject" ? "Rejecting…" : "Reject shipment"}
+            </button>
+          </div>
+        </section>
+      ) : (
+        <section className="panel flush">
+          <table className="list">
             <thead>
               <tr>
-                <th>Expected box</th>
-                <th>Expected seal</th>
-                <th>Outcome</th>
-                <th>Laptop serial check</th>
+                <th>Box ID</th>
+                <th>Seal ID</th>
+                <th>Inspection</th>
+                <th>Laptop serial</th>
               </tr>
             </thead>
             <tbody>
               {(transfer.items || []).map((item) => (
                 <tr key={item.product_uid}>
-                  <td className="mono">{item.expected_box_serial}</td>
-                  <td>{item.expected_seal_id}</td>
-                  <td>{item.item_outcome}</td>
-                  <td>{item.laptop_internal_serial_check || "NOT_CHECKED"}</td>
+                  <td data-label="Box ID">
+                    <strong className="mono">{item.expected_box_serial || "Unknown"}</strong>
+                  </td>
+                  <td data-label="Seal ID" className="mono">
+                    {item.expected_seal_id || "Unknown"}
+                  </td>
+                  <td data-label="Inspection">
+                    <Status tone={checkTone(item.item_outcome)}>{checkLabel(item.item_outcome)}</Status>
+                  </td>
+                  <td data-label="Laptop serial">{checkLabel(item.laptop_internal_serial_check || "NOT_CHECKED")}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
-      </section>
-      {canInspect ? (
-        <section className="surface stack" style={{ marginTop: 14 }}>
-          <h2>Sealed receipt</h2>
-          {items.map((item, index) => (
-            <div className="grid-3" key={item.product_uid}>
-              <label className="field">
-                Box · {item.expected_box_serial || item.box_serial}
-                <input value={item.box_serial} onChange={(event) => patchItem(index, "box_serial", event.target.value)} />
-              </label>
-              <label className="field">
-                Seal
-                <input value={item.seal_id} onChange={(event) => patchItem(index, "seal_id", event.target.value)} />
-              </label>
-              <label className="field">
-                Condition
-                <select value={item.condition} onChange={(event) => patchItem(index, "condition", event.target.value)}>
-                  <option>INTACT</option>
-                  <option>BROKEN</option>
-                  <option>MISSING</option>
-                  <option>UNKNOWN</option>
-                </select>
-              </label>
-            </div>
-          ))}
-          <GpsField value={gps} onChange={setGps} />
-          {frozen ? <p className="form-error">Upcoming steps for these units are frozen.</p> : null}
-          <div className="row gap">
-            <button className="primary-button" type="button" onClick={submitReceipts} disabled={Boolean(busy) || frozen}>
-              {busy === "receipts" ? "Recording…" : "Record receipts"}
-            </button>
-            <button className="secondary-button" type="button" onClick={() => runTerminal("accept")} disabled={Boolean(busy) || !allMatched || frozen}>
-              {busy === "accept" ? "Accepting…" : "Accept"}
-            </button>
-            <button className="secondary-button" type="button" onClick={() => runTerminal("reject")} disabled={Boolean(busy)}>
-              Reject
-            </button>
-          </div>
         </section>
-      ) : null}
-      {outgoing && transfer.transfer_status === "INITIATED" ? (
-        <p style={{ marginTop: 14 }}>
-          <button className="secondary-button" type="button" onClick={() => runTerminal("cancel")} disabled={Boolean(busy)}>
-            Cancel transfer
+      )}
+      {outgoing && waiting ? (
+        <div className="actions after">
+          <button className="btn danger" type="button" onClick={() => runTerminal("cancel")} disabled={Boolean(busy)}>
+            {busy === "cancel" ? "Cancelling…" : "Cancel shipment"}
           </button>
-        </p>
+        </div>
       ) : null}
     </>
   );

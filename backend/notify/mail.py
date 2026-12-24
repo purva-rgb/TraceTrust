@@ -25,7 +25,7 @@ OUTBOX = _outbox_dir()
 def _write_outbox(to_addrs: list[str], subject: str, body: str) -> Path:
     OUTBOX.mkdir(exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
-    path = outbox / f"{stamp}.txt"
+    path = OUTBOX / f"{stamp}.txt"
     path.write_text(
         f"To: {', '.join(to_addrs)}\nSubject: {subject}\n\n{body}\n",
         encoding="utf-8",

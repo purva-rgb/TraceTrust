@@ -1,128 +1,98 @@
-import { useState } from "react";
-import {
-  Bell,
-  Box,
-  ChevronRight,
-  CircleHelp,
-  History,
-  LayoutDashboard,
-  Menu,
-  QrCode,
-  Settings,
-  ShieldCheck,
-  Truck,
-} from "./Icons.jsx";
+import { useEffect, useRef, useState } from "react";
+import { Bell, Box, History, LayoutDashboard, Menu, QrCode, Truck, UserRound, X } from "./Icons.jsx";
+import { Brand } from "./Ui.jsx";
+import { cleanName, roleLabel } from "../labels.js";
 
 const NAV = [
-  { label: "Overview", icon: LayoutDashboard },
-  { label: "Products", icon: Box },
-  { label: "QR Verification", icon: QrCode },
-  { label: "Supply Chain", icon: Truck },
-  { label: "Alerts", icon: Bell },
-  { label: "Event History", icon: History },
-  { label: "Settings", icon: Settings },
+  { key: "overview", label: "Overview", icon: LayoutDashboard },
+  { key: "products", label: "Products", icon: Box },
+  { key: "supply", label: "Shipments", icon: Truck },
+  { key: "verify", label: "Verify", icon: QrCode },
+  { key: "alerts", label: "Alerts", icon: Bell },
+  { key: "history", label: "History", icon: History },
+  { key: "settings", label: "Account", icon: UserRound },
 ];
 
-function initials(me) {
-  const source = String(me?.organization_name || me?.username || "TT").replace(/\s*\(demo\)/gi, "").replace(/\bdemo\b/gi, "").trim() || "TT";
-  const parts = source.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  return source.slice(0, 2).toUpperCase();
-}
+export default function Shell({ me, active, alertCount = 0, children }) {
+  const [open, setOpen] = useState(false);
+  const menuButton = useRef(null);
 
-function roleLabel(type) {
-  if (!type) return "";
-  return type.charAt(0) + type.slice(1).toLowerCase();
-}
+  useEffect(() => setOpen(false), [active]);
 
-export default function Shell({ me, active, alertCount = 0, onNavigate, onLogout, publicMode = false, children }) {
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const items = publicMode ? NAV.filter((item) => item.label === "QR Verification") : NAV;
-
-  function navigate(label) {
-    setMobileOpen(false);
-    onNavigate(label);
-  }
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (event) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      menuButton.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
 
   return (
-    <div className="app-shell">
-      <div className={`mobile-overlay ${mobileOpen ? "show" : ""}`} onClick={() => setMobileOpen(false)} />
-      <div className={`sidebar-wrap ${mobileOpen ? "open" : ""}`}>
-        <aside className="sidebar">
-          <div className="brand">
-            <div className="brand-mark">
-              <ShieldCheck />
-            </div>
-            <div>
-              <strong>TraceTrust</strong>
-              <span>Track the Journey. Trust the Trace.</span>
-            </div>
-          </div>
-          <div className="workspace-label">OPERATIONS</div>
-          <nav aria-label="Primary navigation">
-            {items.map(({ label, icon: Icon }) => (
-              <button
-                key={label}
-                type="button"
-                className={`nav-item ${active === label ? "active" : ""}`}
-                onClick={() => navigate(label)}
-              >
+    <div className="shell">
+      <aside className={`side ${open ? "open" : ""}`}>
+        <div className="side-top">
+          <a href="#/overview" aria-label="TraceTrust overview">
+            <Brand />
+          </a>
+          <button
+            ref={menuButton}
+            type="button"
+            className="menu-button"
+            aria-expanded={open}
+            aria-controls="main-menu"
+            onClick={() => setOpen((value) => !value)}
+          >
+            {open ? <X /> : <Menu />}
+            {open ? "Close" : "Menu"}
+          </button>
+        </div>
+        <div className="side-body" id="main-menu">
+          <nav aria-label="Main">
+            {NAV.map(({ key, label, icon: Icon }) => (
+              <a key={key} href={`#/${key}`} aria-current={active === key ? "page" : undefined} onClick={() => setOpen(false)}>
                 <Icon />
-                <span>{label}</span>
-                {label === "Alerts" && alertCount > 0 ? <span className="nav-count">{alertCount}</span> : null}
-              </button>
+                {label}
+                {key === "alerts" && alertCount > 0 ? (
+                  <span className="count">
+                    {alertCount}
+                    <span className="sr-only"> open</span>
+                  </span>
+                ) : null}
+              </a>
             ))}
           </nav>
-          <div className="sidebar-footer">
-            <div className="environment">
-              <span className="live-dot" />
-              {publicMode ? "Public verification" : "Live records"}
-            </div>
-            {me ? (
-              <button type="button" className="user-block" onClick={() => navigate("Settings")}>
-                <div className="avatar">{initials(me)}</div>
-                <div>
-                  <strong>{String(me.organization_name || me.username || "").replace(/\s*\(demo\)/gi, "").replace(/\bdemo\b/gi, "").trim()}</strong>
-                  <span>{roleLabel(me.organization_type)}</span>
-                </div>
-                <ChevronRight />
-              </button>
-            ) : (
-              <button type="button" className="user-block" onClick={onLogout}>
-                <div className="avatar">IN</div>
-                <div>
-                  <strong>Sign in</strong>
-                  <span>Staff workspace</span>
-                </div>
-                <ChevronRight />
-              </button>
-            )}
-          </div>
-        </aside>
-      </div>
-      <div className="main-shell">
-        <header className="topbar">
-          <button type="button" className="mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Open navigation">
-            <Menu />
-          </button>
-          <div className="breadcrumbs">
-            <span>Workspace</span>
-            <ChevronRight />
-            <strong>{active}</strong>
-          </div>
-          <div className="top-actions">
-            <span className="simulated-label">
-              <span className="live-dot" />
-              {publicMode ? "No sign-in required" : "Live records"}
-            </span>
-            <button type="button" className="icon-button" aria-label="About this workspace" title="Checks describe records. A high score means more reason to review.">
-              <CircleHelp />
-            </button>
-            {me ? <div className="top-avatar">{initials(me)}</div> : null}
-          </div>
-        </header>
-        <main className="workspace">{children}</main>
-      </div>
+          <p className="side-org">
+            <strong>{cleanName(me?.organization_name || me?.username)}</strong>
+            {roleLabel(me?.organization_type)}
+          </p>
+        </div>
+      </aside>
+      <main className="workspace">{children}</main>
+    </div>
+  );
+}
+
+export function PublicShell({ children, signIn = true }) {
+  return (
+    <div className="public">
+      <header className="public-bar">
+        <a href="#/" aria-label="TraceTrust home">
+          <Brand />
+        </a>
+        {signIn ? (
+          <a className="btn" href="#/login">
+            Staff sign-in
+          </a>
+        ) : (
+          <a className="btn" href="#/verify">
+            Verify a laptop
+          </a>
+        )}
+      </header>
+      {children}
     </div>
   );
 }

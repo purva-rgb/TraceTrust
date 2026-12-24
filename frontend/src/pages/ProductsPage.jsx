@@ -1,53 +1,53 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, newIdempotencyKey, pollOperation } from "../api.js";
 import { GPS_NOT_REQUESTED } from "../gps.js";
 import GpsField from "../components/GpsField.jsx";
 import QrCard from "../components/QrCard.jsx";
-import { Plus, Search } from "../components/Icons.jsx";
+import { ErrorNote, PageHeader, Status } from "../components/Ui.jsx";
+import { operationLabel, plural, roleLabel } from "../labels.js";
 
-export default function ProductsPage({ token, me }) {
-  const [labels, setLabels] = useState([]);
+const FILTERS = ["All", "Held by you", "Held by others"];
+
+export default function ProductsPage({ token, me, creating = false, go }) {
+  const [labels, setLabels] = useState(null);
   const [inventory, setInventory] = useState([]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
   const [error, setError] = useState("");
-  const [showForm, setShowForm] = useState(false);
   const [label, setLabel] = useState(null);
+  const dialogRef = useRef(null);
   const manufacturer = me?.organization_type === "MANUFACTURER";
 
   async function refresh() {
-    const [labelRows, inventoryRows] = await Promise.all([
-      api("/labels", { token }),
-      api("/inventory", { token }),
-    ]);
+    const [labelRows, inventoryRows] = await Promise.all([api("/labels", { token }), api("/inventory", { token })]);
     setLabels(labelRows || []);
     setInventory(inventoryRows || []);
   }
 
   useEffect(() => {
     let cancelled = false;
-    refresh()
-      .catch((err) => {
-        if (!cancelled) setError(err.message);
-      });
+    refresh().catch((err) => {
+      if (!cancelled) setError(err.message);
+    });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  // The native dialog traps focus and gives it back to the button that opened it.
+  useEffect(() => {
+    if (label && !dialogRef.current?.open) dialogRef.current?.showModal();
+  }, [label, creating]);
+
   const owned = useMemo(() => new Set(inventory.map((row) => row.product_uid)), [inventory]);
   const rows = useMemo(() => {
-    return labels
-      .map((row) => ({
-        ...row,
-        status: owned.has(row.product_uid) ? "In custody" : "Sent",
-      }))
+    const needle = query.trim().toLowerCase();
+    return (labels || [])
+      .map((row) => ({ ...row, status: owned.has(row.product_uid) ? "Held by you" : "Held by others" }))
       .filter((row) => {
         const hay = `${row.product_uid} ${row.serial_number} ${row.box_serial} ${row.seal_id} ${row.custodian || ""}`.toLowerCase();
-        const matchesQuery = hay.includes(query.trim().toLowerCase());
-        const matchesFilter = filter === "All" || row.status === filter;
-        return matchesQuery && matchesFilter;
+        return hay.includes(needle) && (filter === "All" || row.status === filter);
       });
   }, [labels, owned, query, filter]);
 
@@ -60,104 +60,123 @@ export default function ProductsPage({ token, me }) {
     }
   }
 
-  return (
-    <>
-      <div className="page-header">
-        <div>
-          <span className="eyebrow">PRODUCT REGISTRY</span>
-          <h1>Products</h1>
-        </div>
-        {manufacturer ? (
-          <button className="primary-button" type="button" onClick={() => setShowForm((open) => !open)}>
-            <Plus />
-            Register product
-          </button>
-        ) : null}
-      </div>
-      {error ? <p className="form-error">{error}</p> : null}
-      {showForm ? (
+  const qrDialog = (
+    <dialog ref={dialogRef} className="dialog" aria-labelledby="qr-title" onClose={() => setLabel(null)}>
+      {label ? (
+        <>
+          <h2 id="qr-title">QR label</h2>
+          <QrCard payload={label.qr_payload} serial={label.serial_number} box={label.box_serial} seal={label.seal_id} onClose={() => dialogRef.current?.close()} />
+        </>
+      ) : null}
+    </dialog>
+  );
+
+  if (creating && manufacturer) {
+    return (
+      <>
+        <PageHeader
+          title="Register a laptop"
+          actions={
+            <a className="btn" href="#/products">
+              Back to products
+            </a>
+          }
+        >
+          Enter the numbers exactly as printed. They are compared at every handover.
+        </PageHeader>
+        <ErrorNote>{error}</ErrorNote>
         <RegisterForm
           token={token}
           onDone={async (qr) => {
+            await refresh().catch((err) => setError(err.message));
+            go("/products");
             setLabel(qr);
-            setShowForm(false);
-            await refresh();
           }}
           onError={setError}
         />
-      ) : null}
-      <section className="surface table-surface">
-        <div className="table-toolbar">
-          <div className="search-field">
-            <Search />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search product ID, serial, box, seal..."
-              aria-label="Search products"
-            />
-          </div>
-          <select value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="Filter by status">
-            <option>All</option>
-            <option>In custody</option>
-            <option>Sent</option>
-          </select>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader
+        title="Products"
+        actions={
+          manufacturer ? (
+            <a className="btn primary" href="#/products/new">
+              Register a laptop
+            </a>
+          ) : null
+        }
+      />
+      <ErrorNote>{error}</ErrorNote>
+      <section className="panel flush">
+        <div className="toolbar">
+          <label className="field">
+            Search
+            <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Box, serial, seal or product ID" />
+          </label>
+          {manufacturer ? (
+            <div className="choices" role="group" aria-label="Filter by holder">
+              {FILTERS.map((item) => (
+                <button key={item} type="button" aria-pressed={filter === item} onClick={() => setFilter(item)}>
+                  {item}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
-        <div className="table-wrap">
-          <table>
+        <p className="toolbar-count" role="status">
+          {labels ? plural(rows.length, "laptop") : "Loading laptops…"}
+        </p>
+        {rows.length ? (
+          <table className="list">
             <thead>
               <tr>
                 <th>Box ID</th>
-                <th>Serial</th>
-                <th>Box</th>
-                <th>Seal</th>
-                <th>Custodian</th>
-                <th>Warehouse</th>
-                <th>Status</th>
-                <th></th>
+                <th>Laptop serial</th>
+                <th>Seal ID</th>
+                <th>Holder</th>
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
                 <tr key={row.product_uid}>
-                  <td>
+                  <td data-label="Box ID">
                     <strong className="mono">{row.box_serial}</strong>
                   </td>
-                  <td>{row.serial_number}</td>
-                  <td className="mono">{row.box_serial}</td>
-                  <td className="mono">{row.seal_id}</td>
-                  <td>{row.custodian || "—"}</td>
-                  <td>{row.warehouse_id ?? "—"}</td>
-                  <td>
-                    <span className={`status-badge ${row.status === "Sent" ? "in-transit" : ""}`}>
-                      <span className="status-dot" />
-                      {row.status}
-                    </span>
+                  <td data-label="Laptop serial" className="mono">
+                    {row.serial_number}
+                  </td>
+                  <td data-label="Seal ID" className="mono">
+                    {row.seal_id}
+                  </td>
+                  <td data-label="Holder">
+                    {row.status === "Held by you" ? <Status tone="mine">You</Status> : roleLabel(row.custodian)}
+                    {row.warehouse_id != null ? <span className="small">Warehouse {row.warehouse_id}</span> : null}
                   </td>
                   <td>
-                    <button className="secondary-button" type="button" onClick={() => openQr(row.product_uid)}>
-                      QR
-                    </button>
+                    <div className="actions">
+                      <button className="btn small-btn" type="button" onClick={() => openQr(row.product_uid)} aria-label={`Show QR label for box ${row.box_serial}`}>
+                        Show QR
+                      </button>
+                      <a className="btn small-btn" href={`#/history/${row.product_uid}`} aria-label={`History of box ${row.box_serial}`}>
+                        History
+                      </a>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {!rows.length ? <p className="empty-inline">No products match this view.</p> : null}
-        </div>
+        ) : null}
+        {labels && !rows.length ? <p className="toolbar-count">{query || filter !== "All" ? "Nothing matches. Change the search or filter." : "Laptops appear here once you hold one."}</p> : null}
       </section>
-      {label ? (
-        <section className="surface" style={{ marginTop: 14 }}>
-          <h2>QR label</h2>
-          <QrCard
-            payload={label.qr_payload}
-            serial={label.serial_number}
-            box={label.box_serial}
-            seal={label.seal_id}
-            productUid={label.product_uid}
-          />
-        </section>
-      ) : null}
+      {qrDialog}
     </>
   );
 }
@@ -172,7 +191,7 @@ function RegisterForm({ token, onDone, onError }) {
   const [seal, setSeal] = useState("");
   const [gps, setGps] = useState(GPS_NOT_REQUESTED);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -183,8 +202,11 @@ function RegisterForm({ token, onDone, onError }) {
         setWarehouses(warehouseRows || []);
         if (batchRows?.[0]) setBatchId(String(batchRows[0].batch_id));
         if (warehouseRows?.[0]) setWarehouseId(String(warehouseRows[0].warehouse_id));
+        setLoaded(true);
       })
-      .catch((err) => onError(err.message));
+      .catch((err) => {
+        if (!cancelled) onError(err.message);
+      });
     return () => {
       cancelled = true;
     };
@@ -193,7 +215,6 @@ function RegisterForm({ token, onDone, onError }) {
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
-    setStatus("");
     onError("");
     try {
       const created = await api("/products", {
@@ -210,7 +231,6 @@ function RegisterForm({ token, onDone, onError }) {
         },
       });
       const polled = await pollOperation(token, created.operation_uid);
-      setStatus(`${polled.status}${polled.error_code ? ` · ${polled.error_code}` : ""}`);
       if (polled.status === "CONFIRMED" && created.product_uid) {
         let qr = null;
         try {
@@ -227,6 +247,8 @@ function RegisterForm({ token, onDone, onError }) {
             : null;
         }
         await onDone(qr);
+      } else {
+        onError(`Registration is ${operationLabel(polled.status)}${polled.error_code ? ` (${polled.error_code})` : ""}. Check Products before you try again.`);
       }
     } catch (err) {
       onError(err.message);
@@ -236,15 +258,26 @@ function RegisterForm({ token, onDone, onError }) {
   }
 
   return (
-    <form className="surface" style={{ marginBottom: 14 }} onSubmit={submit}>
-      <h2>Register a laptop</h2>
-      <div className="grid-2">
+    <form className="panel form" onSubmit={submit}>
+      <div className="form-grid">
         <label className="field">
-          Batch
+          Laptop serial
+          <input value={serial} onChange={(event) => setSerial(event.target.value)} autoComplete="off" required />
+        </label>
+        <label className="field">
+          Box ID
+          <input value={box} onChange={(event) => setBox(event.target.value)} autoComplete="off" required />
+        </label>
+        <label className="field">
+          Seal ID
+          <input value={seal} onChange={(event) => setSeal(event.target.value)} autoComplete="off" required />
+        </label>
+        <label className="field">
+          Model and batch
           <select value={batchId} onChange={(event) => setBatchId(event.target.value)} required>
             {batches.map((batch) => (
               <option key={batch.batch_id} value={batch.batch_id}>
-                {batch.brand} {batch.model_name} · {batch.batch_number}
+                {batch.brand} {batch.model_name}, {batch.batch_number}
               </option>
             ))}
           </select>
@@ -254,29 +287,19 @@ function RegisterForm({ token, onDone, onError }) {
           <select value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)} required>
             {warehouses.map((warehouse) => (
               <option key={warehouse.warehouse_id} value={warehouse.warehouse_id}>
-                {warehouse.warehouse_code} · {warehouse.warehouse_name}
+                {warehouse.warehouse_name} ({warehouse.warehouse_code})
               </option>
             ))}
           </select>
         </label>
-        <label className="field">
-          Laptop serial
-          <input value={serial} onChange={(event) => setSerial(event.target.value)} required />
-        </label>
-        <label className="field">
-          Box serial
-          <input value={box} onChange={(event) => setBox(event.target.value)} required />
-        </label>
-        <label className="field">
-          Seal ID
-          <input value={seal} onChange={(event) => setSeal(event.target.value)} required />
-        </label>
       </div>
       <GpsField value={gps} onChange={setGps} />
-      <button className="primary-button" type="submit" disabled={busy || !batches.length || !warehouses.length}>
-        {busy ? "Registering…" : "Register"}
+      {loaded && (!batches.length || !warehouses.length) ? (
+        <ErrorNote>Your organization needs a batch and a warehouse before it can register laptops.</ErrorNote>
+      ) : null}
+      <button className="btn primary" type="submit" disabled={busy || !batches.length || !warehouses.length}>
+        {busy ? "Registering…" : "Register laptop"}
       </button>
-      {status ? <p className="notice">Operation {status}</p> : null}
     </form>
   );
 }

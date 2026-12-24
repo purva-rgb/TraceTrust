@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { eventLabel } from "../labels.js";
 
 export default function GpsMap({ points, showTable = true }) {
   const mapRef = useRef(null);
@@ -20,11 +21,12 @@ export default function GpsMap({ points, showTable = true }) {
       points.map((point) =>
         L.circleMarker([point.lat, point.lng], {
           radius: 8,
-          color: "#3d8bfd",
-          fillColor: "#3d8bfd",
-          fillOpacity: 0.85,
+          color: "#17191b",
+          weight: 2,
+          fillColor: "#ffcf24",
+          fillOpacity: 1,
         }).bindPopup(
-          `seq ${point.seq} · ${point.event_type}<br/>client-reported ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`,
+          `${eventLabel(point.event_type)}<br/>${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`,
         ),
       ),
     ).addTo(map);
@@ -37,31 +39,27 @@ export default function GpsMap({ points, showTable = true }) {
   }, [points, tilesFailed]);
 
   if (!points?.length) {
-    return <p className="muted">No GPS.</p>;
+    return <p className="muted">No location recorded.</p>;
   }
 
   return (
     <div>
       {!tilesFailed ? <div ref={mapRef} className="map" /> : null}
-      {tilesFailed ? <p className="muted">Map unavailable.</p> : null}
-      {showTable ? <table className="plain gps-table">
+      {tilesFailed ? <p className="muted">The map could not load.</p> : null}
+      {showTable ? <table className="list compact">
         <thead>
           <tr>
-            <th>Seq</th>
             <th>Event</th>
             <th>Latitude</th>
             <th>Longitude</th>
-            <th>Source</th>
           </tr>
         </thead>
         <tbody>
           {points.map((point) => (
             <tr key={`${point.seq}-${point.event_type}`}>
-              <td>{point.seq}</td>
-              <td>{point.event_type}</td>
-              <td>{point.lat.toFixed(6)}</td>
-              <td>{point.lng.toFixed(6)}</td>
-              <td>{point.gps_source || "CLIENT_REPORTED"}</td>
+              <td data-label="Event">{eventLabel(point.event_type)}</td>
+              <td data-label="Latitude">{point.lat.toFixed(6)}</td>
+              <td data-label="Longitude">{point.lng.toFixed(6)}</td>
             </tr>
           ))}
         </tbody>

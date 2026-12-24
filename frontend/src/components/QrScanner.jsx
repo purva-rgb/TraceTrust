@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import jsQR from "jsqr";
 import { QrCode } from "./Icons.jsx";
+import { ErrorNote } from "./Ui.jsx";
 
 function cameraMessage(error) {
   const name = error?.name || "";
@@ -139,26 +140,21 @@ export default function QrScanner({ onScan, disabled }) {
     <div>
       <div className={`scan-frame ${active ? "live" : ""}`}>
         <video ref={videoRef} muted playsInline autoPlay className={active ? "scan-video" : "scan-video hidden"} />
-        {active ? null : <QrCode />}
-        <span className="scan-corner top-left" />
-        <span className="scan-corner top-right" />
-        <span className="scan-corner bottom-left" />
-        <span className="scan-corner bottom-right" />
       </div>
       <div className="scan-actions">
         {active ? (
-          <button className="secondary-button" type="button" onClick={() => setActive(false)}>
+          <button className="btn wide" type="button" onClick={() => setActive(false)}>
             Stop camera
           </button>
         ) : (
-          <button className="primary-button" type="button" onClick={() => { setError(""); setActive(true); }} disabled={disabled}>
+          <button className="btn primary wide" type="button" onClick={() => { setError(""); setActive(true); }} disabled={disabled}>
             <QrCode />
-            Scan QR
+            Scan with camera
           </button>
         )}
       </div>
-      <p className="field-help">{active ? "Point the camera at the product QR." : "Uses this device's camera. The code is checked as soon as it is read."}</p>
-      {error ? <p className="form-error">{error}</p> : null}
+      <p className="small">{active ? "Point the camera at the QR code on the label." : "The record is checked as soon as the code is read."}</p>
+      <ErrorNote>{error}</ErrorNote>
     </div>
   );
 }

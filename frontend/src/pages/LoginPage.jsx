@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { api } from "../api.js";
-import { QrCode, ShieldCheck, Truck, Box } from "../components/Icons.jsx";
+import { PublicShell } from "../components/Shell.jsx";
+import { ErrorNote } from "../components/Ui.jsx";
 
-export default function LoginPage({ onLogin, onVerify }) {
+export default function LoginPage({ onLogin }) {
   const [mode, setMode] = useState("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -10,13 +11,14 @@ export default function LoginPage({ onLogin, onVerify }) {
   const [organizationName, setOrganizationName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const registering = mode === "register";
 
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      if (mode === "register") {
+      if (registering) {
         await api("/auth/register", {
           method: "POST",
           body: { email, password, role, organization_name: organizationName },
@@ -29,66 +31,46 @@ export default function LoginPage({ onLogin, onVerify }) {
       const me = await api("/auth/me", { token: tokenRes.access_token });
       onLogin(tokenRes.access_token, me);
     } catch (err) {
-      setError(err.message || "Sign-in failed");
+      setError(err.message || "Sign-in failed. Try again.");
     } finally {
       setBusy(false);
     }
   }
 
+  function switchMode() {
+    setError("");
+    setMode(registering ? "login" : "register");
+  }
+
   return (
-    <div className="login-shell">
-      <aside className="login-aside">
-        <div>
-          <div className="brand">
-            <div className="brand-mark">
-              <ShieldCheck />
-            </div>
-            <div>
-              <strong>TraceTrust</strong>
-              <span>Track the Journey. Trust the Trace.</span>
-            </div>
-          </div>
-          <h1>Every handoff, accounted for.</h1>
-          <div className="login-points">
-            <div>
-              <Box />
-              <div>
-                <strong>Product records</strong>
-              </div>
-            </div>
-            <div>
-              <Truck />
-              <div>
-                <strong>Legal handoffs only</strong>
-              </div>
-            </div>
-            <div>
-              <QrCode />
-              <div>
-                <strong>QR verification</strong>
-              </div>
-            </div>
-          </div>
+    <PublicShell signIn={false}>
+      <main className="carton signin">
+        <div className="tape" aria-hidden="true">
+          <span>Do not accept if this seal is broken</span>
+          <span>Do not accept if this seal is broken</span>
         </div>
-        <div className="environment">
-          <span className="live-dot" />
-          Staff sign-in · token stays in this browser tab
-        </div>
-      </aside>
-      <main className="login-main">
-        <form className="login-card" onSubmit={submit}>
-          <span className="eyebrow">{mode === "register" ? "CREATE ACCOUNT" : "STAFF SIGN IN"}</span>
-          <h2>{mode === "register" ? "Register your organization" : "Welcome back"}</h2>
-          {error ? <p className="form-error">{error}</p> : null}
+        <form className="label" onSubmit={submit}>
+          <h1>{registering ? "Register your organization" : "Staff sign-in"}</h1>
+          <ErrorNote>{error}</ErrorNote>
+          {registering ? (
+            <>
+              <label className="field">
+                Organization name
+                <input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} autoComplete="organization" required />
+              </label>
+              <label className="field">
+                Role in the supply chain
+                <select value={role} onChange={(event) => setRole(event.target.value)}>
+                  <option value="MANUFACTURER">Manufacturer</option>
+                  <option value="DISTRIBUTOR">Distributor</option>
+                  <option value="RETAILER">Retailer</option>
+                </select>
+              </label>
+            </>
+          ) : null}
           <label className="field">
             Email
-            <input
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              autoComplete="email"
-              required
-            />
+            <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required />
           </label>
           <label className="field">
             Password
@@ -96,52 +78,29 @@ export default function LoginPage({ onLogin, onVerify }) {
               type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              autoComplete={mode === "register" ? "new-password" : "current-password"}
-              minLength={mode === "register" ? 8 : 1}
+              autoComplete={registering ? "new-password" : "current-password"}
+              minLength={registering ? 8 : 1}
+              aria-describedby={registering ? "password-help" : undefined}
               required
             />
           </label>
-          {mode === "register" ? (
-            <>
-              <label className="field">
-                Role
-                <select value={role} onChange={(event) => setRole(event.target.value)}>
-                  <option value="MANUFACTURER">Manufacturer</option>
-                  <option value="DISTRIBUTOR">Distributor</option>
-                  <option value="RETAILER">Retailer</option>
-                </select>
-              </label>
-              <label className="field">
-                Organization name
-                <input
-                  value={organizationName}
-                  onChange={(event) => setOrganizationName(event.target.value)}
-                  required
-                />
-              </label>
-            </>
+          {registering ? (
+            <p className="small" id="password-help">
+              At least 8 characters.
+            </p>
           ) : null}
-          <button className="primary-button" type="submit" disabled={busy}>
-            {busy ? "Please wait…" : mode === "register" ? "Create account" : "Sign in"}
+          <button className="btn primary wide" type="submit" disabled={busy}>
+            {busy ? "Please wait…" : registering ? "Create account" : "Sign in"}
           </button>
-          <p className="form-note">
-            {mode === "register" ? (
-              <button type="button" className="text-button" onClick={() => setMode("login")}>
-                Already have an account
-              </button>
-            ) : (
-              <button type="button" className="text-button" onClick={() => setMode("register")}>
-                First time? Register
-              </button>
-            )}
-          </p>
-          <p className="form-note">
-            <button type="button" className="text-button" onClick={onVerify}>
-              Verify a product without signing in
+          <p className="signin-switch">
+            {registering ? "Already registered?" : "New organization?"}{" "}
+            <button type="button" className="link" onClick={switchMode}>
+              {registering ? "Sign in" : "Create an account"}
             </button>
           </p>
+          <p className="small">You are signed out when you reload or close this tab.</p>
         </form>
       </main>
-    </div>
+    </PublicShell>
   );
 }

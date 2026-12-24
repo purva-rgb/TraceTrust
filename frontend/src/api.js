@@ -5,7 +5,7 @@ function formatDetail(detail) {
     return detail.map((item) => item.msg || JSON.stringify(item)).join("; ");
   }
   if (typeof detail === "object") {
-    const parts = [detail.code, detail.message].filter(Boolean);
+    const parts = [detail.message && detail.code ? `${detail.message} (${detail.code})` : detail.message || detail.code].filter(Boolean);
     const extras = [];
     if (detail.missing?.length) extras.push(`missing ${detail.missing.join(", ")}`);
     if (detail.unexpected?.length) extras.push(`unexpected ${detail.unexpected.join(", ")}`);
@@ -14,8 +14,8 @@ function formatDetail(detail) {
         `mismatched ${detail.mismatched.map((item) => item.product_uid || JSON.stringify(item)).join(", ")}`,
       );
     }
-    if (detail.location_check) extras.push(`location_check ${detail.location_check}`);
-    return [...parts, ...extras].join(" — ") || JSON.stringify(detail);
+    if (detail.location_check) extras.push(`location check: ${detail.location_check}`);
+    return [...parts, ...extras].join(". ") || JSON.stringify(detail);
   }
   return String(detail);
 }
